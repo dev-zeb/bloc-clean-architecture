@@ -1,3 +1,5 @@
+import 'package:bloc_clean_architecture/core/monitoring/app_bloc_observer.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -10,6 +12,10 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await di.init();
+
+  if (kDebugMode) {
+    Bloc.observer = AppBlocObserver();
+  }
 
   runApp(const MyApp());
 }
