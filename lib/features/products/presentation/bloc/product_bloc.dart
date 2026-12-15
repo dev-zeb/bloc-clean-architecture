@@ -19,6 +19,7 @@ class ProductBloc extends Bloc<ProductEvent, ProductState> {
   StreamSubscription<bool>? _connectivitySubscription;
   Timer? _autoFetchTimer;
   bool _offlinePaginationNoticeShown = false;
+  bool _isSyncing = false;
 
   ProductBloc({
     required this.getProducts,
@@ -60,7 +61,8 @@ class ProductBloc extends Bloc<ProductEvent, ProductState> {
     ProductNextPageRequested event,
     Emitter<ProductState> emit,
   ) async {
-    if (state.hasReachedMax ||
+    if (_isSyncing ||
+        state.hasReachedMax ||
         state.isLoadingMore ||
         state.isRefreshing ||
         state.status != ProductStatus.success) {
@@ -222,8 +224,23 @@ class ProductBloc extends Bloc<ProductEvent, ProductState> {
   }
 
   Future<void> _syncLoadedPages(Emitter<ProductState> emit) async {
-    if (state.isRefreshing || state.isLoadingMore) return;
+    if (_isSyncing ||
+        state.status == ProductStatus.loading ||
+        state.isRefreshing ||
+        state.isLoadingMore) {
+      return;
+    }
 
+    // Reserve the sync before checking connectivity, which yields to other events.
+    _isSyncing = true;
+    try {
+      await _performSyncLoadedPages(emit);
+    } finally {
+      _isSyncing = false;
+    }
+  }
+
+  Future<void> _performSyncLoadedPages(Emitter<ProductState> emit) async {
     final isOnline = await networkInfo.isConnected;
 
     if (!isOnline) {
@@ -424,7 +441,8 @@ class ProductBloc extends Bloc<ProductEvent, ProductState> {
       (_) async {
         final isOnline = await networkInfo.isConnected;
 
-        if (isOnline &&
+        if (!isClosed &&
+            isOnline &&
             state.isOnline &&
             !state.isRefreshing &&
             !state.isLoadingMore) {

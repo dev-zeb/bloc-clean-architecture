@@ -1,3 +1,5 @@
+import 'package:bloc_clean_architecture/core/error/exceptions.dart';
+import 'package:bloc_clean_architecture/core/error/failure.dart';
 import 'package:bloc_clean_architecture/core/network/network_info.dart';
 import 'package:bloc_clean_architecture/features/products/data/datasources/product_local_data_source.dart';
 import 'package:bloc_clean_architecture/features/products/data/datasources/product_remote_data_source.dart';
@@ -49,6 +51,105 @@ void main() {
       localDataSource: localDataSource,
       networkInfo: networkInfo,
     );
+  });
+
+  test('uses cached products while offline without contacting the API',
+      () async {
+    when(() => networkInfo.isConnected).thenAnswer((_) async => false);
+    when(() => localDataSource.getCachedProducts(limit: 10, skip: 0))
+        .thenAnswer((_) async => ProductPageModel.fromCache(
+              products: const [product],
+              totalItems: 1,
+              limit: 10,
+              skip: 0,
+            ));
+
+    final result = await repository.getProducts(page: 0, limit: 10);
+
+    result.match((failure) => fail(failure.message), (data) {
+      expect(data.products, [product]);
+      expect(data.isFromCache, isTrue);
+    });
+    verifyZeroInteractions(remoteDataSource);
+  });
+
+  test('falls back to cache when the online request fails', () async {
+    when(() => networkInfo.isConnected).thenAnswer((_) async => true);
+    when(() => localDataSource.getLastFetchedAt())
+        .thenAnswer((_) async => null);
+    when(() => remoteDataSource.getProducts(limit: 10, skip: 0))
+        .thenThrow(const ServerException('Request timed out.'));
+    when(() => localDataSource.getCachedProducts(limit: 10, skip: 0))
+        .thenAnswer((_) async => ProductPageModel.fromCache(
+              products: const [product],
+              totalItems: 1,
+              limit: 10,
+              skip: 0,
+            ));
+
+    final result = await repository.getProducts(page: 0, limit: 10);
+
+    result.match((failure) => fail(failure.message), (data) {
+      expect(data.products, [product]);
+      expect(data.isFromCache, isTrue);
+    });
+  });
+
+  test('preserves the server error when the cache is unavailable', () async {
+    when(() => networkInfo.isConnected).thenAnswer((_) async => true);
+    when(() => localDataSource.getLastFetchedAt())
+        .thenAnswer((_) async => null);
+    when(() => remoteDataSource.getProducts(limit: 10, skip: 0))
+        .thenThrow(const ServerException('Request timed out.'));
+    when(() => localDataSource.getCachedProducts(limit: 10, skip: 0))
+        .thenThrow(const CacheException('No cache.'));
+
+    final result = await repository.getProducts(page: 0, limit: 10);
+
+    result.match((failure) {
+      expect(failure, isA<ServerFailure>());
+      expect(failure.message, 'Request timed out.');
+    }, (_) => fail('Expected a server failure.'));
+  });
+
+  test('does not hide unauthorized responses behind cached products', () async {
+    when(() => networkInfo.isConnected).thenAnswer((_) async => true);
+    when(() => localDataSource.getLastFetchedAt())
+        .thenAnswer((_) async => null);
+    when(() => remoteDataSource.getProducts(limit: 10, skip: 0))
+        .thenThrow(const UnauthorizedException());
+
+    final result = await repository.getProducts(page: 0, limit: 10);
+
+    result.match((failure) => expect(failure, isA<UnauthorizedFailure>()),
+        (_) => fail('Expected an unauthorized failure.'));
+    verifyNever(() => localDataSource.getCachedProducts(limit: 10, skip: 0));
+  });
+
+  test('recovers from fresh metadata with missing cached products', () async {
+    when(() => networkInfo.isConnected).thenAnswer((_) async => true);
+    when(() => localDataSource.getLastFetchedAt())
+        .thenAnswer((_) async => DateTime.now());
+    when(() => localDataSource.getCachedProducts(limit: 10, skip: 0))
+        .thenAnswer((_) async => ProductPageModel.fromCache(
+              products: const [],
+              totalItems: 1,
+              limit: 10,
+              skip: 0,
+            ));
+    when(() => remoteDataSource.getProducts(limit: 10, skip: 0))
+        .thenAnswer((_) async => page);
+    when(() => localDataSource.cacheProducts(
+          products: any(named: 'products'),
+          page: 0,
+          totalItems: 1,
+        )).thenAnswer((_) async {});
+
+    final result = await repository.getProducts(page: 0, limit: 10);
+
+    result.match(
+        (failure) => fail(failure.message), (data) => expect(data, page));
+    verify(() => remoteDataSource.getProducts(limit: 10, skip: 0)).called(1);
   });
 
   test('fetches and caches remote data without clearing cache during sync',

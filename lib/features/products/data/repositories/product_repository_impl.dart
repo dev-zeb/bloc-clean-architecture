@@ -35,17 +35,19 @@ class ProductRepositoryImpl implements ProductRepository {
       return _getCache(limit: limit, skip: skip);
     }
 
-    final lastFetchedAt = await localDataSource.getLastFetchedAt();
-    final isCacheExpired = lastFetchedAt == null ||
-        DateTime.now().difference(lastFetchedAt) > AppConstants.cacheDuration;
-
-    final shouldFetchRemote = forceRefresh || isCacheExpired || page > 0;
-
-    if (!shouldFetchRemote) {
-      return _getCache(limit: limit, skip: skip);
-    }
-
     try {
+      final lastFetchedAt = await localDataSource.getLastFetchedAt();
+      final isCacheExpired = lastFetchedAt == null ||
+          DateTime.now().difference(lastFetchedAt) > AppConstants.cacheDuration;
+
+      final shouldFetchRemote = forceRefresh || isCacheExpired || page > 0;
+
+      if (!shouldFetchRemote) {
+        final cached = await _getCache(limit: limit, skip: skip);
+        if (cached.isRight()) return cached;
+        // Metadata can outlive the cached products. Recover from the API.
+      }
+
       final remotePage = await remoteDataSource.getProducts(
         limit: limit,
         skip: skip,
@@ -65,7 +67,8 @@ class ProductRepositoryImpl implements ProductRepository {
     } on UnauthorizedException {
       return left(const UnauthorizedFailure());
     } on ServerException catch (e) {
-      return left(ServerFailure(e.message));
+      final cached = await _getCache(limit: limit, skip: skip);
+      return cached.isRight() ? cached : left(ServerFailure(e.message));
     } on CacheException catch (e) {
       return left(CacheFailure(e.message));
     } catch (_) {

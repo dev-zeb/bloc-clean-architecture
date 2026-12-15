@@ -17,11 +17,12 @@ class TestNetworkInfo implements NetworkInfo {
   final StreamController<bool> _controller = StreamController<bool>.broadcast();
 
   bool connected;
+  Future<bool>? pendingConnectionCheck;
 
   TestNetworkInfo({this.connected = true});
 
   @override
-  Future<bool> get isConnected async => connected;
+  Future<bool> get isConnected async => pendingConnectionCheck ?? connected;
 
   @override
   Stream<bool> get onStatusChange => _controller.stream;
@@ -65,6 +66,28 @@ void main() {
   tearDown(() async {
     await bloc.close();
     await networkInfo.close();
+  });
+
+  test('coalesces sync requests while connectivity is being checked', () async {
+    await _startAndLoadPages(bloc, pageCount: 1);
+    clearInteractions(getProducts);
+    final connectionCheck = Completer<bool>();
+    networkInfo.pendingConnectionCheck = connectionCheck.future;
+
+    bloc.add(const ProductManualSyncRequested());
+    bloc.add(const ProductAutoSyncRequested());
+    await pumpEventQueue();
+    connectionCheck.complete(true);
+    await pumpEventQueue();
+
+    expect(bloc.state.status, ProductStatus.success);
+    expect(bloc.state.isRefreshing, isFalse);
+    verify(() => getProducts(
+          page: 0,
+          limit: 10,
+          forceRefresh: true,
+          clearCacheOnRefresh: false,
+        )).called(1);
   });
 
   test('keeps already loaded products after connection is restored', () async {
